@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/auth.php';
 
 $escape = static fn (string $value): string =>
     htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -27,6 +27,20 @@ $safeImage = static function (?string $image) use ($escape): string {
 $categorySlug = static function (string $name): string {
     $slug = strtolower(trim(preg_replace('/[^a-z0-9]+/i', '-', $name) ?? ''));
     return trim($slug, '-');
+};
+
+if (
+    !isset($_SESSION['price_quote_secret'])
+    || !is_string($_SESSION['price_quote_secret'])
+    || !preg_match('/^[a-f0-9]{64}$/D', $_SESSION['price_quote_secret'])
+) {
+    $_SESSION['price_quote_secret'] = bin2hex(random_bytes(32));
+}
+$priceQuoteSecret = hex2bin($_SESSION['price_quote_secret']);
+$canonicalPrice = static function (string $price): string {
+    [$whole, $fraction] = array_pad(explode('.', $price, 2), 2, '');
+    $whole = ltrim($whole, '0');
+    return ($whole === '' ? '0' : $whole) . '.' . str_pad($fraction, 2, '0');
 };
 
 $products = [];
@@ -192,17 +206,30 @@ try {
                         $stock = (string) $product['quantity_available'];
                         $unit = (string) $product['unit'];
                         $image = $safeImage($product['image'] === null ? null : (string) $product['image']);
-                        if (!preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $price) || (float) $price <= 0) {
+                        if (
+                            !preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $price)
+                            || !preg_match('/[1-9]/', $price)
+                        ) {
                             continue;
                         }
-                        if (!preg_match('/^\d{1,9}(?:\.\d{1,3})?$/D', $stock) || (float) $stock <= 0) {
+                        if (
+                            !preg_match('/^\d{1,9}(?:\.\d{1,3})?$/D', $stock)
+                            || !preg_match('/[1-9]/', $stock)
+                        ) {
                             continue;
                         }
+                        $priceSignature = hash_hmac(
+                            'sha256',
+                            $productId . ':' . $canonicalPrice($price),
+                            $priceQuoteSecret
+                        );
+                        $displayPrice = rtrim(rtrim($canonicalPrice($price), '0'), '.');
                         ?>
                         <article class="product-card"
                                  data-product-id="<?= $escape((string) $productId) ?>"
                                  data-category="<?= $escape($categoryNameSlug) ?>"
                                  data-price="<?= $escape($price) ?>"
+                                 data-price-signature="<?= $escape($priceSignature) ?>"
                                  data-unit="<?= $escape($unit) ?>"
                                  data-stock="<?= $escape($stock) ?>">
                             <img src="<?= $escape($image) ?>"
@@ -212,7 +239,7 @@ try {
                             <h3><?= $escape($productName) ?></h3>
                             <p data-category-label>Category: <?= $escape($categoryName) ?></p>
                             <p data-price-label>
-                                Price: <?= $escape(rtrim(rtrim(number_format((float) $price, 2, '.', ''), '0'), '.')) ?>
+                                Price: <?= $escape($displayPrice) ?>
                                 ETB / <?= $escape($unit) ?>
                             </p>
                             <button class="add-to-cart" type="button">Add to Cart</button>
@@ -220,6 +247,7 @@ try {
                     <?php endforeach; ?>
                 <?php endif; ?>
             </div>
+        </section>
         <section id="about" class="about-section">
             <div class="about-card">
                 <span class="section-label" data-i18n="aboutLabel">OUR MISSION</span>
@@ -275,7 +303,10 @@ try {
             <div id="cartItems" class="cart-items"></div>
             <div class="cart-footer">
                 <strong><span data-i18n="total">Total</span>: <span id="cartTotal">0 ETB</span></strong>
-                <button id="clearCart" type="button" data-i18n="clearCart">Clear Cart</button>
+                <div class="cart-footer-actions">
+                    <a href="checkout.php" class="checkout-link">Checkout</a>
+                    <button id="clearCart" type="button" data-i18n="clearCart">Clear Cart</button>
+                </div>
             </div>
         </aside>
     </div>

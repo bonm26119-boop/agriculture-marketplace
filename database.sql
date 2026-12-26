@@ -129,11 +129,13 @@ CREATE TABLE orders (
     total_amount DECIMAL(14, 2) NOT NULL,
     order_status ENUM('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled')
         NOT NULL DEFAULT 'pending',
+    checkout_token CHAR(64) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_orders_customer_created (customer_id, created_at),
     KEY idx_orders_address (address_id),
     KEY idx_orders_status_created (order_status, created_at),
+    UNIQUE KEY uq_orders_customer_checkout_token (customer_id, checkout_token),
     CONSTRAINT chk_orders_total_nonnegative CHECK (total_amount >= 0),
     CONSTRAINT fk_orders_customer
         FOREIGN KEY (customer_id) REFERENCES users (id)

@@ -4,7 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 
 $user = currentUser();
+$returnToCheckout = ($_GET['return'] ?? null) === 'checkout';
 if ($user !== null) {
+    if ($returnToCheckout && ($user['role'] ?? '') === 'customer') {
+        redirectTo('checkout.php');
+    }
     redirectTo(dashboardPathForRole((string) $user['role']));
 }
 
@@ -53,6 +57,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'email' => $account['email'],
                         'role' => $account['role'],
                     ];
+                    if ($returnToCheckout && $account['role'] === 'customer') {
+                        redirectTo('checkout.php');
+                    }
                     redirectTo(dashboardPathForRole((string) $account['role']));
                 }
             } catch (Throwable $exception) {
@@ -102,7 +109,7 @@ $flash = takeAuthFlash();
                 </div>
             <?php endif; ?>
 
-            <form class="auth-form" method="post" action="login.php">
+            <form class="auth-form" method="post" action="login.php<?= $returnToCheckout ? '?return=checkout' : '' ?>">
                 <input type="hidden" name="csrf_token" value="<?= authEscape(csrfToken()) ?>">
                 <label class="auth-field" for="email">
                     Email

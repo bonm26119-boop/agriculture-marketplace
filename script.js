@@ -52,6 +52,12 @@ try {
             }
 
             const stock = Number(card.dataset.stock);
+            const price = typeof item.price === "string" && /^\d{1,10}(?:\.\d{1,2})?$/.test(item.price)
+                ? item.price
+                : card.dataset.price;
+            const priceSignature = typeof item.priceSignature === "string"
+                ? item.priceSignature
+                : card.dataset.priceSignature;
             const existing = cart.find(entry => entry.productId === productId);
             const combinedQuantity = (existing ? existing.quantity : 0) + quantity;
             const safeQuantity = Math.max(1, Math.min(combinedQuantity, Number.isFinite(stock) ? stock : 1));
@@ -59,7 +65,7 @@ try {
             if (existing) {
                 existing.quantity = safeQuantity;
             } else {
-                cart.push({ productId, quantity: safeQuantity });
+                cart.push({ productId, quantity: safeQuantity, price, priceSignature });
             }
         });
     } else {
@@ -178,8 +184,7 @@ function updateCart() {
         ])
     );
     const total = cart.reduce((sum, item) => {
-        const card = cardsById.get(item.productId);
-        const price = card ? Number(card.dataset.price) : 0;
+        const price = Number(item.price);
         return Number.isFinite(price) ? sum + price * item.quantity : sum;
     }, 0);
     cartTotal.textContent = `${total} ETB`;
@@ -198,7 +203,7 @@ function updateCart() {
         if (!card) return;
 
         const displayName = card.querySelector("h3").textContent;
-        const price = Number(card.dataset.price);
+        const price = Number(item.price);
         const lineTotal = Number.isFinite(price) ? price * item.quantity : 0;
         const row = document.createElement("div");
         row.className = "cart-item";
@@ -309,7 +314,12 @@ productContainer.addEventListener("click", event => {
     if (existing) {
         existing.quantity = Math.min(existing.quantity + 1, stock);
     } else {
-        cart.push({ productId, quantity: 1 });
+        cart.push({
+            productId,
+            quantity: 1,
+            price: card.dataset.price,
+            priceSignature: card.dataset.priceSignature
+        });
     }
     saveCart();
     updateCart();

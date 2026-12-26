@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/farmer_products.php';
 
 $user = requireRole('farmer');
 $farmerId = (int) ($user['id'] ?? 0);
@@ -191,29 +192,25 @@ if ($requestMethod === 'POST') {
         }
 
         try {
-            $deleteStatement = $pdo->prepare(
-                'DELETE FROM products WHERE id = :id AND farmer_id = :farmer_id'
-            );
-            $deleteStatement->execute([
-                'id' => (int) $productId,
-                'farmer_id' => $farmerId,
-            ]);
-
-            if ($deleteStatement->rowCount() !== 1) {
+            $result = farmerDeleteOrUnlistProduct($pdo, $farmerId, (int) $productId);
+            if ($result === null) {
                 http_response_code(404);
                 exit('Product not found.');
             }
+            if (!$result['removed']) {
+                setAuthFlash('Product marked unavailable. Its order history has been preserved.');
+                redirectTo('farmer-dashboard.php');
+            }
 
-            farmerDashboardRemoveImage($product['image'] === null ? null : (string) $product['image']);
+            farmerDashboardRemoveImage($result['image']);
             setAuthFlash('Product deleted successfully.');
             redirectTo('farmer-dashboard.php');
-        } catch (PDOException $exception) {
-            error_log('Farmer product deletion failed.');
-            if ($exception->getCode() === '23000') {
-                $errors[] = 'This product is linked to an order and cannot be deleted.';
-            } else {
-                $errors[] = 'The product could not be deleted. Please try again later.';
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
             }
+            error_log('Farmer product deletion failed.');
+            $errors[] = 'The product could not be deleted. Please try again later.';
         }
     } elseif ($action === 'save') {
         $productIdValue = is_string($_POST['product_id'] ?? null)

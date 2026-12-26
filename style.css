@@ -1041,6 +1041,21 @@ footer {
     border-bottom: 0;
 }
 
+.cart-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.checkout-link {
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: var(--green-700);
+    color: #fff;
+    font-weight: 700;
+    text-decoration: none;
+}
+
 #clearCart {
     border: 0;
     border-radius: 7px;
