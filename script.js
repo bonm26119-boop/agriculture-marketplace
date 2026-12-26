@@ -17,21 +17,59 @@ const menuToggle = document.getElementById("menuToggle");
 const navLinks = document.getElementById("navLinks");
 const toast = document.getElementById("toast");
 
-const storedCart = JSON.parse(localStorage.getItem("agriCart") || "[]");
-let cart = storedCart.reduce((items, item) => {
-    const key = Number.isInteger(item.key) ? item.key : null;
-    const existing = key !== null
-        ? items.find(entry => entry.key === key)
-        : items.find(entry => entry.name === item.name);
-    if (existing) {
-        existing.quantity = (existing.quantity || 1) + (item.quantity || 1);
-    } else {
-        items.push({ key, name: item.name, price: Number(item.price), quantity: item.quantity || 1 });
-    }
-    return items;
-}, []);
-saveCart();
 let toastTimer;
+let cart = [];
+let droppedOldCartItems = false;
+
+try {
+    const storedCart = JSON.parse(localStorage.getItem("agriCart") || "[]");
+    if (Array.isArray(storedCart)) {
+        const cardsById = new Map(
+            Array.from(document.querySelectorAll(".product-card")).map(card => [
+                Number(card.dataset.productId),
+                card
+            ])
+        );
+
+        storedCart.forEach(item => {
+            if (!item || typeof item !== "object") {
+                droppedOldCartItems = true;
+                return;
+            }
+
+            const productId = Number(item.productId);
+            const quantity = Number(item.quantity);
+            const card = cardsById.get(productId);
+            if (
+                !Number.isInteger(productId)
+                || productId < 1
+                || !card
+                || !Number.isInteger(quantity)
+                || quantity < 1
+            ) {
+                droppedOldCartItems = true;
+                return;
+            }
+
+            const stock = Number(card.dataset.stock);
+            const existing = cart.find(entry => entry.productId === productId);
+            const combinedQuantity = (existing ? existing.quantity : 0) + quantity;
+            const safeQuantity = Math.max(1, Math.min(combinedQuantity, Number.isFinite(stock) ? stock : 1));
+
+            if (existing) {
+                existing.quantity = safeQuantity;
+            } else {
+                cart.push({ productId, quantity: safeQuantity });
+            }
+        });
+    } else {
+        droppedOldCartItems = true;
+    }
+} catch (error) {
+    droppedOldCartItems = true;
+    cart = [];
+}
+saveCart();
 
 const translations = {
     en: {
@@ -102,30 +140,14 @@ const translations = {
     }
 };
 
-const productNames = {
-    en: [
-        "Fresh Tomatoes", "Fresh Potatoes", "Red Onions", "Cabbage", "Bananas", "Apples", "Oranges", "Mangoes", "Wheat", "Maize", "Teff", "Red Beans", "Chickpeas", "Sesame Seeds", "Niger Seeds (Nug)", "Ethiopian Coffee",
-        "Fresh Carrots", "Green Peppers", "Fresh Garlic", "Pumpkin", "Spinach", "Avocados", "Papaya", "Pineapple", "Guavas", "Watermelon", "Barley", "Sorghum", "Rice", "Finger Millet", "Lentils", "Fava Beans", "Green Peas", "Sunflower Seeds", "Flax Seeds", "Groundnuts", "Sidama Coffee", "Harar Coffee", "Berbere Spice Blend", "Korarima Cardamom"
-    ],
-    am: [
-        "ትኩስ ቲማቲም", "ትኩስ ድንች", "ቀይ ሽንኩርት", "ጎመን", "ሙዝ", "ፖም", "ብርቱካን", "ማንጎ", "ስንዴ", "በቆሎ", "ጤፍ", "ቀይ ባቄላ", "ሽምብራ", "ሰሊጥ", "ኑግ", "የኢትዮጵያ ቡና",
-        "ትኩስ ካሮት", "አረንጓዴ ቃሪያ", "ትኩስ ነጭ ሽንኩርት", "ዱባ", "አስፒናች", "አቮካዶ", "ፓፓያ", "አናናስ", "ዙዋይ", "ኮብ", "ገብስ", "ማሽላ", "ሩዝ", "ዳጉሳ", "ምስር", "የኢትዮጵያ ባቄላ", "አረንጓዴ አተር", "የአበባ ዘር", "ጠልጋዝ ዘር", "ለውዝ", "የሲዳማ ቡና", "የሀረር ቡና", "የበርበር ቅመም", "አፍሪካን ካርዳሞም"
-    ],
-    om: [
-        "Timaatima Haaraa", "Dinichaa Haaraa", "Shunkurtii Diimaa", "Raafuu", "Muuzii", "Apilii", "Burtukaana", "Maangoo", "Qamadii", "Boqqolloo", "Xaafii", "Baaqela Diimaa", "Shumburaa", "Saliitii", "Nuugii", "Buna Itoophiyaa",
-        "Kaarotii Haaraa", "Baqila Qeerroo", "Quunnceen Haaraa", "Dabaaqula", "Ispinaachii", "Avokaadoo", "Paapaa", "Anaanasii", "Guava", "Habbuuqii", "Garbu", "Mishinga", "Riizi", "Dagujjaa", "Misira", "Baaqela Adii", "Ataraa Qeerroo", "Sanyii Aduurii", "Sanyii Talba", "Looxii", "Buna Sidaamaa", "Buna Haraarii", "Urgooftuu Barbaree", "Korarimaa"
-    ]
-};
-
 function applyFilters() {
     const term = searchInput.value.trim().toLowerCase();
     const category = categoryFilter.value;
     let visibleCount = 0;
 
-    document.querySelectorAll(".product-card").forEach((card, index) => {
-        const matchesName = term === "" || Object.values(productNames).some(names =>
-            names[index] && names[index].toLowerCase().includes(term)
-        );
+    document.querySelectorAll(".product-card").forEach(card => {
+        const name = card.querySelector("h3").textContent.toLowerCase();
+        const matchesName = term === "" || name.includes(term);
         const matchesCategory = category === "all" || card.dataset.category === category;
         const visible = matchesName && matchesCategory;
         card.hidden = !visible;
@@ -149,7 +171,17 @@ function showToast(message) {
 function updateCart() {
     const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     cartCount.textContent = itemCount;
-    const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const cardsById = new Map(
+        Array.from(document.querySelectorAll(".product-card")).map(card => [
+            Number(card.dataset.productId),
+            card
+        ])
+    );
+    const total = cart.reduce((sum, item) => {
+        const card = cardsById.get(item.productId);
+        const price = card ? Number(card.dataset.price) : 0;
+        return Number.isFinite(price) ? sum + price * item.quantity : sum;
+    }, 0);
     cartTotal.textContent = `${total} ETB`;
 
     cartItems.replaceChildren();
@@ -162,23 +194,53 @@ function updateCart() {
     }
 
     cart.forEach((item, index) => {
-        const displayName = item.key !== null && productNames[languageSelect.value][item.key]
-            ? productNames[languageSelect.value][item.key]
-            : item.name;
+        const card = cardsById.get(item.productId);
+        if (!card) return;
+
+        const displayName = card.querySelector("h3").textContent;
+        const price = Number(card.dataset.price);
+        const lineTotal = Number.isFinite(price) ? price * item.quantity : 0;
         const row = document.createElement("div");
         row.className = "cart-item";
-        row.innerHTML = `
-            <div class="cart-item-info">
-                <span>${displayName}</span>
-                <strong>${item.price * item.quantity} ETB</strong>
-            </div>
-            <div class="quantity-control" aria-label="Quantity for ${displayName}">
-                <button type="button" data-quantity="-1" data-index="${index}" aria-label="Decrease ${displayName} quantity">-</button>
-                <span>${item.quantity}</span>
-                <button type="button" data-quantity="1" data-index="${index}" aria-label="Increase ${displayName} quantity">+</button>
-            </div>
-            <button type="button" class="cart-remove" data-remove="${index}" aria-label="Remove ${displayName}">&times;</button>
-        `;
+
+        const info = document.createElement("div");
+        info.className = "cart-item-info";
+        const name = document.createElement("span");
+        name.textContent = displayName;
+        const priceElement = document.createElement("strong");
+        priceElement.textContent = `${lineTotal} ETB`;
+        info.append(name, priceElement);
+
+        const quantityControl = document.createElement("div");
+        quantityControl.className = "quantity-control";
+        quantityControl.setAttribute("aria-label", `Quantity for ${displayName}`);
+
+        const decrease = document.createElement("button");
+        decrease.type = "button";
+        decrease.dataset.quantity = "-1";
+        decrease.dataset.index = String(index);
+        decrease.setAttribute("aria-label", `Decrease ${displayName} quantity`);
+        decrease.textContent = "-";
+
+        const quantityText = document.createElement("span");
+        quantityText.textContent = String(item.quantity);
+
+        const increase = document.createElement("button");
+        increase.type = "button";
+        increase.dataset.quantity = "1";
+        increase.dataset.index = String(index);
+        increase.setAttribute("aria-label", `Increase ${displayName} quantity`);
+        increase.textContent = "+";
+        quantityControl.append(decrease, quantityText, increase);
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "cart-remove";
+        remove.dataset.remove = String(index);
+        remove.setAttribute("aria-label", `Remove ${displayName}`);
+        remove.textContent = "×";
+
+        row.append(info, quantityControl, remove);
         cartItems.appendChild(row);
     });
 }
@@ -205,13 +267,17 @@ function changeLanguage(language) {
     searchInput.placeholder = t.search;
     emptyState.textContent = t.noResults;
 
-    ["all", "vegetables", "fruits", "grains", "pulses", "oilseeds", "coffee", "spices"].forEach((key, index) => {
-        categoryFilter.options[index].text = t[key];
+    Array.from(categoryFilter.options).forEach((option, index) => {
+        if (index === 0) {
+            option.textContent = t.all;
+        } else if (t[option.value]) {
+            option.textContent = t[option.value];
+        }
     });
 
-    document.querySelectorAll(".product-card").forEach((card, index) => {
-        card.querySelector("h3").textContent = productNames[language][index];
-        card.querySelector("[data-category-label]").textContent = `${t.category}: ${t[card.dataset.category]}`;
+    document.querySelectorAll(".product-card").forEach(card => {
+        card.querySelector("[data-category-label]").textContent =
+            `${t.category}: ${t[card.dataset.category] || card.dataset.category}`;
         const unit = card.dataset.unit || "kg";
         card.querySelector("[data-price-label]").textContent = `${t.price}: ${card.dataset.price} ETB / ${unit}`;
         card.querySelector(".add-to-cart").textContent = t.add;
@@ -234,25 +300,20 @@ productContainer.addEventListener("click", event => {
     const button = event.target.closest(".add-to-cart");
     if (!button) return;
     const card = button.closest(".product-card");
-    const cards = Array.from(document.querySelectorAll(".product-card"));
-    const key = cards.indexOf(card);
-    const displayName = productNames[languageSelect.value][key];
-    const item = {
-        key,
-        name: displayName,
-        price: Number(card.dataset.price)
-    };
-    const existing = cart.find(entry =>
-        entry.key === item.key || (entry.key === null && entry.name === item.name)
-    );
+    const productId = Number(card.dataset.productId);
+    const stock = Number(card.dataset.stock);
+    const displayName = card.querySelector("h3").textContent;
+    if (!Number.isInteger(productId) || productId < 1 || !Number.isFinite(stock) || stock < 1) return;
+
+    const existing = cart.find(entry => entry.productId === productId);
     if (existing) {
-        existing.quantity += 1;
+        existing.quantity = Math.min(existing.quantity + 1, stock);
     } else {
-        cart.push({ ...item, quantity: 1 });
+        cart.push({ productId, quantity: 1 });
     }
     saveCart();
     updateCart();
-    showToast(`${item.name} added to cart`);
+    showToast(`${displayName} added to cart`);
 });
 
 cartBtn.addEventListener("click", openCart);
@@ -269,7 +330,14 @@ cartItems.addEventListener("click", event => {
         cart.splice(Number(removeButton.dataset.remove), 1);
     } else if (quantityButton) {
         const index = Number(quantityButton.dataset.index);
+        const card = Array.from(document.querySelectorAll(".product-card")).find(
+            item => Number(item.dataset.productId) === cart[index].productId
+        );
+        const stock = card ? Number(card.dataset.stock) : 1;
         cart[index].quantity += Number(quantityButton.dataset.quantity);
+        if (Number.isFinite(stock)) {
+            cart[index].quantity = Math.min(cart[index].quantity, stock);
+        }
         if (cart[index].quantity < 1) cart.splice(index, 1);
     } else {
         return;
@@ -327,3 +395,7 @@ const savedLanguage = localStorage.getItem("agriLanguage") || "en";
 languageSelect.value = savedLanguage;
 changeLanguage(savedLanguage);
 updateCart();
+
+if (droppedOldCartItems) {
+    showToast("Some saved cart items could not be restored.");
+}

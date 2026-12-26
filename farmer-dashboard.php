@@ -432,9 +432,9 @@ $safeProductImage = static function (?string $image): string {
 </head>
 <body class="auth-page farmer-dashboard-page">
     <header class="auth-header farmer-header">
-        <a class="logo" href="index.html">AgriMarket</a>
+        <a class="logo" href="index.php">AgriMarket</a>
         <div class="farmer-header-actions">
-            <a href="index.html">Marketplace</a>
+            <a href="index.php">Marketplace</a>
             <form class="auth-logout" method="post" action="logout.php">
                 <input type="hidden" name="csrf_token" value="<?= authEscape(csrfToken()) ?>">
                 <button type="submit">Sign Out</button>

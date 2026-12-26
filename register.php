@@ -141,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body class="auth-page">
     <header class="auth-header">
-        <a class="logo" href="index.html">AgriMarket</a>
+        <a class="logo" href="index.php">AgriMarket</a>
     </header>
     <main class="auth-main">
         <section class="auth-card" aria-labelledby="authTitle">
