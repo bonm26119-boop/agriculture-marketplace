@@ -40,18 +40,24 @@ try {
             const productId = Number(item.productId);
             const quantity = Number(item.quantity);
             const card = cardsById.get(productId);
+            const quantityText = String(item.quantity);
             if (
                 !Number.isInteger(productId)
                 || productId < 1
                 || !card
-                || !Number.isInteger(quantity)
-                || quantity < 1
+                || !/^\d{1,9}(?:\.\d{1,3})?$/.test(quantityText)
+                || !Number.isFinite(quantity)
+                || quantity <= 0
             ) {
                 droppedOldCartItems = true;
                 return;
             }
 
             const stock = Number(card.dataset.stock);
+            if (!Number.isFinite(stock) || stock <= 0) {
+                droppedOldCartItems = true;
+                return;
+            }
             const price = typeof item.price === "string" && /^\d{1,10}(?:\.\d{1,2})?$/.test(item.price)
                 ? item.price
                 : card.dataset.price;
@@ -60,7 +66,7 @@ try {
                 : card.dataset.priceSignature;
             const existing = cart.find(entry => entry.productId === productId);
             const combinedQuantity = (existing ? existing.quantity : 0) + quantity;
-            const safeQuantity = Math.max(1, Math.min(combinedQuantity, Number.isFinite(stock) ? stock : 1));
+            const safeQuantity = Math.min(combinedQuantity, stock);
 
             if (existing) {
                 existing.quantity = safeQuantity;
@@ -308,7 +314,7 @@ productContainer.addEventListener("click", event => {
     const productId = Number(card.dataset.productId);
     const stock = Number(card.dataset.stock);
     const displayName = card.querySelector("h3").textContent;
-    if (!Number.isInteger(productId) || productId < 1 || !Number.isFinite(stock) || stock < 1) return;
+    if (!Number.isInteger(productId) || productId < 1 || !Number.isFinite(stock) || stock <= 0) return;
 
     const existing = cart.find(entry => entry.productId === productId);
     if (existing) {
@@ -316,7 +322,7 @@ productContainer.addEventListener("click", event => {
     } else {
         cart.push({
             productId,
-            quantity: 1,
+            quantity: Math.min(1, stock),
             price: card.dataset.price,
             priceSignature: card.dataset.priceSignature
         });

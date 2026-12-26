@@ -133,6 +133,240 @@ $createProduct = static function (int $farmerId, int $categoryId, string $name, 
     return (int) $pdo->lastInsertId();
 };
 
+$runRenderedCheckoutFlow = static function (int $customerId, int $addressId, int $productId) use (
+    $databaseName,
+    $host,
+    $username,
+    $password
+): array {
+    $repo = dirname(__DIR__);
+    $tempRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'agri-checkout-flow-' . bin2hex(random_bytes(6));
+    $sessionDirectory = $tempRoot . DIRECTORY_SEPARATOR . 'sessions';
+    $includesDirectory = $tempRoot . DIRECTORY_SEPARATOR . 'includes';
+    $configDirectory = $tempRoot . DIRECTORY_SEPARATOR . 'config';
+    foreach ([$sessionDirectory, $includesDirectory, $configDirectory] as $directory) {
+        if (!mkdir($directory, 0700, true) && !is_dir($directory)) {
+            throw new RuntimeException('Could not create temporary checkout test directories.');
+        }
+    }
+
+    $copies = [
+        $repo . DIRECTORY_SEPARATOR . 'index.php' => $tempRoot . DIRECTORY_SEPARATOR . 'index.php',
+        $repo . DIRECTORY_SEPARATOR . 'checkout.php' => $tempRoot . DIRECTORY_SEPARATOR . 'checkout.php',
+        $repo . DIRECTORY_SEPARATOR . 'script.js' => $tempRoot . DIRECTORY_SEPARATOR . 'script.js',
+        $repo . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'auth.php' =>
+            $includesDirectory . DIRECTORY_SEPARATOR . 'auth.php',
+        $repo . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'checkout.php' =>
+            $includesDirectory . DIRECTORY_SEPARATOR . 'checkout.php',
+        $repo . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php' =>
+            $configDirectory . DIRECTORY_SEPARATOR . 'database.php',
+    ];
+    foreach ($copies as $source => $destination) {
+        if (!copy($source, $destination)) {
+            throw new RuntimeException('Could not prepare the isolated storefront test copy.');
+        }
+    }
+    $testAuthPath = $includesDirectory . DIRECTORY_SEPARATOR . 'auth.php';
+    $testAuth = (string) file_get_contents($testAuthPath);
+    $testAuth = str_replace(
+        '    session_start();',
+        '    session_save_path(' . var_export($sessionDirectory, true) . ");\n    session_start();",
+        $testAuth,
+        $sessionPathReplacements
+    );
+    if ($sessionPathReplacements !== 1 || file_put_contents($testAuthPath, $testAuth) === false) {
+        throw new RuntimeException('Could not configure isolated session storage.');
+    }
+
+    $testConfigPath = $configDirectory . DIRECTORY_SEPARATOR . 'database.php';
+    $testConfig = (string) file_get_contents($testConfigPath);
+    $testConfig = str_replace(
+        [
+            '$host = \'localhost\';',
+            '$database = \'agriculture_marketplace\';',
+            '$username = \'root\';',
+            '$password = \'\';',
+        ],
+        [
+            '$host = ' . var_export($host, true) . ';',
+            '$database = ' . var_export($databaseName, true) . ';',
+            '$username = ' . var_export($username, true) . ';',
+            '$password = ' . var_export($password, true) . ';',
+        ],
+        $testConfig
+    );
+    if (file_put_contents($testConfigPath, $testConfig) === false) {
+        throw new RuntimeException('Could not configure the isolated storefront test copy.');
+    }
+
+    $priceSecret = bin2hex(random_bytes(32));
+    $csrfToken = bin2hex(random_bytes(32));
+    $sessionBootstrap = $tempRoot . DIRECTORY_SEPARATOR . 'test_session_bootstrap.php';
+    $bootstrapSource = "<?php\n"
+        . "require_once __DIR__ . '/includes/auth.php';\n"
+        . '$_SESSION["user"] = ["id" => ' . $customerId . ', "full_name" => "CLI Buyer", "email" => "cli@example.test", "role" => "customer"];' . "\n"
+        . '$_SESSION["price_quote_secret"] = ' . var_export($priceSecret, true) . ";\n"
+        . '$_SESSION["csrf_token"] = ' . var_export($csrfToken, true) . ";\n"
+        . "session_write_close();\n"
+        . "echo 'ready';\n";
+    if (file_put_contents($sessionBootstrap, $bootstrapSource) === false) {
+        throw new RuntimeException('Could not create the isolated test session.');
+    }
+    $sessionProbe = $tempRoot . DIRECTORY_SEPARATOR . 'test_session_probe.php';
+    if (file_put_contents(
+        $sessionProbe,
+        "<?php\nrequire_once __DIR__ . '/includes/auth.php';\n"
+            . "header('Content-Type: application/json; charset=utf-8');\n"
+            . "echo json_encode(['id' => session_id(), 'user' => currentUser()]);\n"
+    ) === false) {
+        throw new RuntimeException('Could not create the isolated session probe.');
+    }
+
+    $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
+    if (!is_resource($socket)) {
+        throw new RuntimeException('Could not reserve a local test server port: ' . $socketMessage);
+    }
+    $socketAddress = stream_socket_get_name($socket, false);
+    fclose($socket);
+    $port = (int) substr((string) $socketAddress, strrpos((string) $socketAddress, ':') + 1);
+    $baseUrl = 'http://127.0.0.1:' . $port;
+    $serverOut = $tempRoot . DIRECTORY_SEPARATOR . 'server.out.log';
+    $serverErr = $tempRoot . DIRECTORY_SEPARATOR . 'server.err.log';
+    $serverCommand = [
+        PHP_BINARY,
+        '-S',
+        '127.0.0.1:' . $port,
+        '-t',
+        $tempRoot,
+    ];
+    $serverProcess = proc_open($serverCommand, [
+        0 => ['file', 'NUL', 'r'],
+        1 => ['file', $serverOut, 'a'],
+        2 => ['file', $serverErr, 'a'],
+    ], $serverPipes);
+    if (!is_resource($serverProcess)) {
+        throw new RuntimeException('Could not start the isolated PHP test server.');
+    }
+
+    try {
+        $ready = false;
+        $deadline = microtime(true) + 10;
+        while (microtime(true) < $deadline) {
+            $connection = @fsockopen('127.0.0.1', $port, $errorCode, $errorMessage, 0.1);
+            if (is_resource($connection)) {
+                fclose($connection);
+                $ready = true;
+                break;
+            }
+            usleep(20000);
+        }
+        if (!$ready) {
+            throw new RuntimeException('The isolated PHP storefront server did not start.');
+        }
+
+        $nodeScript = __DIR__ . DIRECTORY_SEPARATOR . 'checkout_flow.js';
+        $nodeCommand = 'node ' . escapeshellarg($nodeScript)
+            . ' ' . escapeshellarg($baseUrl)
+            . ' ' . $productId
+            . ' ' . escapeshellarg($tempRoot . DIRECTORY_SEPARATOR . 'script.js');
+        $nodeProcess = proc_open($nodeCommand, [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ], $nodePipes);
+        if (!is_resource($nodeProcess)) {
+            throw new RuntimeException('Could not run the storefront cart-flow test.');
+        }
+        fclose($nodePipes[0]);
+        $nodeOutput = stream_get_contents($nodePipes[1]);
+        $nodeError = stream_get_contents($nodePipes[2]);
+        fclose($nodePipes[1]);
+        fclose($nodePipes[2]);
+        if (proc_close($nodeProcess) !== 0) {
+            throw new RuntimeException('The rendered storefront/cart flow failed: ' . $nodeError);
+        }
+
+        $cartPayload = json_decode((string) $nodeOutput, true, 16, JSON_THROW_ON_ERROR);
+        $items = json_decode($cartPayload['itemsJson'], true, 8, JSON_THROW_ON_ERROR);
+        $prices = json_decode($cartPayload['pricesJson'], true, 8, JSON_THROW_ON_ERROR);
+        if (
+            !isset($items[0]['productId'], $items[0]['quantity'])
+            || (int) $items[0]['productId'] !== $productId
+            || (float) $items[0]['quantity'] !== (float) $cartPayload['stock']
+            || !isset($prices[(string) $productId]['signature'])
+        ) {
+            throw new RuntimeException('The rendered cart payload did not preserve the product quote and decimal quantity.');
+        }
+
+        $postBody = http_build_query([
+            'csrf_token' => $cartPayload['csrfToken'],
+            'checkout_token' => $cartPayload['checkoutToken'],
+            'items_json' => $cartPayload['itemsJson'],
+            'prices_json' => $cartPayload['pricesJson'],
+            'address_id' => (string) $addressId,
+        ]);
+        $postContext = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: {$cartPayload['sessionCookie']}\r\n",
+                'content' => $postBody,
+                'ignore_errors' => true,
+                'follow_location' => 0,
+                'max_redirects' => 0,
+                'timeout' => 10,
+            ],
+        ]);
+        $postResponse = file_get_contents($baseUrl . '/checkout.php', false, $postContext);
+        $responseHeaders = $http_response_header ?? [];
+        $statusLine = $responseHeaders[0] ?? '';
+        $location = '';
+        foreach ($responseHeaders as $header) {
+            if (stripos($header, 'Location:') === 0) {
+                $location = trim(substr($header, strlen('Location:')));
+            }
+        }
+        if (!str_contains($statusLine, '303') || !preg_match('/^order-confirmation\.php\?order_id=(\d+)$/', $location, $match)) {
+            throw new RuntimeException(
+                'Rendered checkout POST did not complete successfully. Status: ' . $statusLine
+                . '; location: ' . $location
+                . '; body: ' . (string) $postResponse
+            );
+        }
+
+        return [
+            'order_id' => (int) $match[1],
+            'quantity' => (string) $items[0]['quantity'],
+            'signature' => (string) $cartPayload['signature'],
+        ];
+    } finally {
+        $serverStatus = proc_get_status($serverProcess);
+        if ($serverStatus['running']) {
+            proc_terminate($serverProcess, 9);
+            $stopDeadline = microtime(true) + 3;
+            do {
+                usleep(20000);
+                $serverStatus = proc_get_status($serverProcess);
+            } while ($serverStatus['running'] && microtime(true) < $stopDeadline);
+        }
+        proc_close($serverProcess);
+        $removeTree = static function (string $path) use (&$removeTree): void {
+            if (!is_dir($path)) {
+                if (is_file($path)) {
+                    unlink($path);
+                }
+                return;
+            }
+            foreach (scandir($path) ?: [] as $entry) {
+                if ($entry !== '.' && $entry !== '..') {
+                    $removeTree($path . DIRECTORY_SEPARATOR . $entry);
+                }
+            }
+            rmdir($path);
+        };
+        $removeTree($tempRoot);
+    }
+};
+
 try {
     $_SESSION['csrf_token'] = str_repeat('a', 64);
     $assert(verifyCsrfToken(str_repeat('a', 64)), 'accepts a matching CSRF token');
@@ -175,9 +409,37 @@ try {
     $addressTwo = $createAddress($buyerTwo);
     $fixtureAddressIds = [$addressOne, $addressTwo];
 
+    $decimalFlowProduct = $createProduct($farmerOne, $categoryId, $emailPrefix . 'decimal-flow', '1.500', '7.25');
+    $fixtureProductIds[] = $decimalFlowProduct;
+    $flowResult = $runRenderedCheckoutFlow($buyerOne, $addressOne, $decimalFlowProduct);
+    $fixtureOrderIds[] = $flowResult['order_id'];
+    $assert(
+        $flowResult['quantity'] === '1.5' && preg_match('/^[a-f0-9]{64}$/D', $flowResult['signature']) === 1,
+        'rendered storefront signs the product price and script.js builds a decimal cart quantity'
+    );
+    $flowOrderQuery = $pdo->prepare(
+        'SELECT o.order_status, oi.quantity
+         FROM orders o
+         JOIN order_items oi ON oi.order_id = o.id
+         WHERE o.id = :order_id AND oi.product_id = :product_id'
+    );
+    $flowOrderQuery->execute([
+        'order_id' => $flowResult['order_id'],
+        'product_id' => $decimalFlowProduct,
+    ]);
+    $flowOrder = $flowOrderQuery->fetch();
+    $assert(
+        $flowOrder['order_status'] === 'pending' && $flowOrder['quantity'] === '1.500',
+        'rendered checkout accepts its signed quote and records the fractional quantity as pending'
+    );
+    $flowStockQuery = $pdo->prepare('SELECT quantity_available FROM products WHERE id = :id');
+    $flowStockQuery->execute(['id' => $decimalFlowProduct]);
+    $assert($flowStockQuery->fetchColumn() === '0.000', 'rendered checkout deducts fractional stock correctly');
+
     $multiFarmerProductOne = $createProduct($farmerOne, $categoryId, $emailPrefix . 'multi-one', '5.000', '3.50');
     $multiFarmerProductTwo = $createProduct($farmerTwo, $categoryId, $emailPrefix . 'multi-two', '5.000', '4.25');
-    $fixtureProductIds = [$multiFarmerProductOne, $multiFarmerProductTwo];
+    $fixtureProductIds[] = $multiFarmerProductOne;
+    $fixtureProductIds[] = $multiFarmerProductTwo;
     $token = bin2hex(random_bytes(32));
     $orderId = checkoutCreateOrder(
         $pdo,

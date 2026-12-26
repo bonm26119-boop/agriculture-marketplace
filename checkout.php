@@ -335,12 +335,14 @@ if (!$priceChanged && is_array($_SESSION['price_confirmation'] ?? null)) {
             const items = [];
             const prices = {};
             for (const item of savedCart) {
+                const quantity = String(item && item.quantity);
                 if (
                     !item
                     || !Number.isInteger(Number(item.productId))
                     || Number(item.productId) < 1
-                    || !Number.isInteger(Number(item.quantity))
-                    || Number(item.quantity) < 1
+                    || !/^\d{1,9}(?:\.\d{1,3})?$/.test(quantity)
+                    || !Number.isFinite(Number(quantity))
+                    || Number(quantity) <= 0
                     || typeof item.price !== "string"
                     || typeof item.priceSignature !== "string"
                 ) {
@@ -348,7 +350,7 @@ if (!$priceChanged && is_array($_SESSION['price_confirmation'] ?? null)) {
                     alert("Your cart contains an item that cannot be checked out. Return to the marketplace.");
                     return;
                 }
-                items.push({ productId: Number(item.productId), quantity: String(item.quantity) });
+                items.push({ productId: Number(item.productId), quantity });
                 prices[String(item.productId)] = {
                     price: item.price,
                     signature: item.priceSignature
