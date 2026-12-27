@@ -16,7 +16,8 @@ if ($customerId < 1 || $orderId === false) {
 try {
     $pdo = getDatabaseConnection();
     $orderStatement = $pdo->prepare(
-        'SELECT id, total_amount, order_status, created_at
+        'SELECT id, total_amount, order_status, created_at,
+                delivery_region, delivery_city, delivery_address
          FROM orders
          WHERE id = :id AND customer_id = :customer_id
          LIMIT 1'
@@ -62,9 +63,16 @@ try {
     <main class="auth-main">
         <section class="auth-card" aria-labelledby="orderTitle">
             <span class="section-label">ORDER RECEIVED</span>
-            <h1 id="orderTitle">Your order is pending</h1>
+            <h1 id="orderTitle">Order details</h1>
             <p class="auth-intro">
-                Order #<?= (int) $order['id'] ?> is pending. No payment has been taken.
+                Order #<?= (int) $order['id'] ?> is
+                <?= authEscape((string) $order['order_status']) ?>. No payment has been taken.
+            </p>
+            <p>
+                Delivery address:
+                <?= authEscape((string) $order['delivery_region']) ?>,
+                <?= authEscape((string) $order['delivery_city']) ?> —
+                <?= authEscape((string) $order['delivery_address']) ?>
             </p>
             <ul>
                 <?php foreach ($items as $item): ?>

@@ -418,7 +418,8 @@ try {
         'rendered storefront signs the product price and script.js builds a decimal cart quantity'
     );
     $flowOrderQuery = $pdo->prepare(
-        'SELECT o.order_status, oi.quantity
+        'SELECT o.order_status, o.delivery_region, o.delivery_city, o.delivery_address,
+                oi.quantity
          FROM orders o
          JOIN order_items oi ON oi.order_id = o.id
          WHERE o.id = :order_id AND oi.product_id = :product_id'
@@ -429,12 +430,54 @@ try {
     ]);
     $flowOrder = $flowOrderQuery->fetch();
     $assert(
-        $flowOrder['order_status'] === 'pending' && $flowOrder['quantity'] === '1.500',
-        'rendered checkout accepts its signed quote and records the fractional quantity as pending'
+        $flowOrder['order_status'] === 'pending'
+        && $flowOrder['quantity'] === '1.500'
+        && $flowOrder['delivery_region'] === 'Test Region'
+        && $flowOrder['delivery_city'] === 'Test City'
+        && $flowOrder['delivery_address'] === 'CLI fixture address',
+        'rendered checkout stores its signed fractional order and selected-address snapshot'
     );
     $flowStockQuery = $pdo->prepare('SELECT quantity_available FROM products WHERE id = :id');
     $flowStockQuery->execute(['id' => $decimalFlowProduct]);
     $assert($flowStockQuery->fetchColumn() === '0.000', 'rendered checkout deducts fractional stock correctly');
+
+    $newAddressProduct = $createProduct($farmerOne, $categoryId, $emailPrefix . 'new-address', '1.000', '1.25');
+    $fixtureProductIds[] = $newAddressProduct;
+    $newAddressOrder = checkoutCreateOrder(
+        $pdo,
+        $buyerOne,
+        null,
+        [
+            'region' => 'New Region',
+            'city' => 'New City',
+            'detailed_address' => 'New checkout delivery address',
+        ],
+        [$newAddressProduct => '1'],
+        [$newAddressProduct => '1.25'],
+        bin2hex(random_bytes(32))
+    );
+    $fixtureOrderIds[] = $newAddressOrder;
+    $newAddressSnapshot = $pdo->prepare(
+        'SELECT o.delivery_region, o.delivery_city, o.delivery_address,
+                a.region, a.city, a.detailed_address
+         FROM orders AS o
+         INNER JOIN addresses AS a ON a.id = o.address_id
+         WHERE o.id = :id AND o.customer_id = :customer_id'
+    );
+    $newAddressSnapshot->execute([
+        'id' => $newAddressOrder,
+        'customer_id' => $buyerOne,
+    ]);
+    $snapshotRow = $newAddressSnapshot->fetch();
+    $fixtureAddressIds[] = (int) $pdo->query(
+        'SELECT address_id FROM orders WHERE id = ' . (int) $newAddressOrder
+    )->fetchColumn();
+    $assert(
+        $snapshotRow['delivery_region'] === $snapshotRow['region']
+        && $snapshotRow['delivery_city'] === $snapshotRow['city']
+        && $snapshotRow['delivery_address'] === $snapshotRow['detailed_address'],
+        'checkout saves a newly entered address and its order snapshot atomically'
+    );
 
     $multiFarmerProductOne = $createProduct($farmerOne, $categoryId, $emailPrefix . 'multi-one', '5.000', '3.50');
     $multiFarmerProductTwo = $createProduct($farmerTwo, $categoryId, $emailPrefix . 'multi-two', '5.000', '4.25');

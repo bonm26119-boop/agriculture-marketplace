@@ -1,5 +1,5 @@
 -- Agriculture Marketplace database structure.
--- Creates the database if needed and defines marketplace and login-security tables.
+-- Creates the database if needed and defines marketplace and security tables.
 -- No user accounts or sample product records are inserted by this file.
 -- Initial product categories are seeded below.
 
@@ -144,11 +144,14 @@ CREATE TABLE addresses (
   COLLATE=utf8mb4_unicode_ci;
 
 -- Customer orders. Customer accounts and delivery addresses are retained while
--- referenced by an order, preserving the order's historical relationships.
+-- delivery snapshots preserve each order if a saved address later changes.
 CREATE TABLE orders (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     customer_id INT UNSIGNED NOT NULL,
-    address_id INT UNSIGNED NOT NULL,
+    address_id INT UNSIGNED NULL,
+    delivery_region VARCHAR(100) NOT NULL,
+    delivery_city VARCHAR(100) NOT NULL,
+    delivery_address VARCHAR(500) NOT NULL,
     total_amount DECIMAL(14, 2) NOT NULL,
     order_status ENUM('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled')
         NOT NULL DEFAULT 'pending',
@@ -167,7 +170,7 @@ CREATE TABLE orders (
     CONSTRAINT fk_orders_address
         FOREIGN KEY (address_id) REFERENCES addresses (id)
         ON UPDATE CASCADE
-        ON DELETE RESTRICT
+        ON DELETE SET NULL
 ) ENGINE=InnoDB
   DEFAULT CHARACTER SET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;

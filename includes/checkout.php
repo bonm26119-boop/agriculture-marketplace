@@ -164,15 +164,22 @@ function checkoutCreateOrder(
 
         if ($addressId !== null) {
             $addressStatement = $pdo->prepare(
-                'SELECT id FROM addresses WHERE id = :id AND user_id = :user_id FOR UPDATE'
+                'SELECT id, region, city, detailed_address
+                 FROM addresses
+                 WHERE id = :id AND user_id = :user_id
+                 FOR UPDATE'
             );
             $addressStatement->execute([
                 'id' => $addressId,
                 'user_id' => $customerId,
             ]);
-            if (!$addressStatement->fetchColumn()) {
+            $deliveryAddress = $addressStatement->fetch();
+            if (!$deliveryAddress) {
                 throw new InvalidArgumentException('Choose a delivery address linked to your account.');
             }
+            $deliveryRegion = (string) $deliveryAddress['region'];
+            $deliveryCity = (string) $deliveryAddress['city'];
+            $deliveryDetails = (string) $deliveryAddress['detailed_address'];
         } else {
             if (
                 $newAddress === null
@@ -185,26 +192,36 @@ function checkoutCreateOrder(
             ) {
                 throw new InvalidArgumentException('Enter a valid delivery address.');
             }
+            $deliveryRegion = trim((string) $newAddress['region']);
+            $deliveryCity = trim((string) $newAddress['city']);
+            $deliveryDetails = trim((string) $newAddress['detailed_address']);
             $addressInsert = $pdo->prepare(
                 'INSERT INTO addresses (user_id, region, city, detailed_address)
                  VALUES (:user_id, :region, :city, :detailed_address)'
             );
             $addressInsert->execute([
                 'user_id' => $customerId,
-                'region' => trim((string) $newAddress['region']),
-                'city' => trim((string) $newAddress['city']),
-                'detailed_address' => trim((string) $newAddress['detailed_address']),
+                'region' => $deliveryRegion,
+                'city' => $deliveryCity,
+                'detailed_address' => $deliveryDetails,
             ]);
             $addressId = (int) $pdo->lastInsertId();
         }
 
         $orderInsert = $pdo->prepare(
-            'INSERT INTO orders (customer_id, address_id, total_amount, order_status, checkout_token)
-             VALUES (:customer_id, :address_id, 0, \'pending\', :checkout_token)'
+            'INSERT INTO orders
+                (customer_id, address_id, delivery_region, delivery_city, delivery_address,
+                 total_amount, order_status, checkout_token)
+             VALUES
+                (:customer_id, :address_id, :delivery_region, :delivery_city, :delivery_address,
+                 0, \'pending\', :checkout_token)'
         );
         $orderInsert->execute([
             'customer_id' => $customerId,
             'address_id' => $addressId,
+            'delivery_region' => $deliveryRegion,
+            'delivery_city' => $deliveryCity,
+            'delivery_address' => $deliveryDetails,
             'checkout_token' => $checkoutToken,
         ]);
         $orderId = (int) $pdo->lastInsertId();
