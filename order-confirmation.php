@@ -3,10 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 
-$user = currentUser();
-if ($user === null) {
-    redirectTo('login.php');
-}
+$user = requireRole('customer');
 $customerId = (int) ($user['id'] ?? 0);
 $orderId = filter_var($_GET['order_id'] ?? null, FILTER_VALIDATE_INT, [
     'options' => ['min_range' => 1],

@@ -4,10 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/checkout.php';
 
-$user = currentUser();
-if ($user === null) {
-    redirectTo('login.php?return=checkout');
-}
+$user = requireRole('customer', 'login.php?return=checkout');
 
 $customerId = (int) ($user['id'] ?? 0);
 if ($customerId < 1) {

@@ -1,4 +1,5 @@
 config/database.php
+config/security.php
 REVIEW.md
 test_db_connection.php
 uploads/products/*

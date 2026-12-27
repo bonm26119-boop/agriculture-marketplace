@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 
-$user = currentUser();
+$user = refreshAuthenticatedUser();
 if ($user !== null) {
     redirectTo(dashboardPathForRole((string) $user['role']));
 }

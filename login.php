@@ -2,8 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/login_rate_limit.php';
 
-$user = currentUser();
+$user = refreshAuthenticatedUser();
 $returnToCheckout = ($_GET['return'] ?? null) === 'checkout';
 if ($user !== null) {
     if ($returnToCheckout && ($user['role'] ?? '') === 'customer') {
@@ -22,51 +23,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $email = strtolower(trim((string) ($_POST['email'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
+        $validInput = filter_var($email, FILTER_VALIDATE_EMAIL)
+            && strlen($email) <= 254
+            && $password !== ''
+            && strlen($password) <= 72;
+        $loginIdentifier = strlen($email) <= 254
+            ? $email
+            : 'invalid:' . hash('sha256', $email);
 
-        if (
-            !filter_var($email, FILTER_VALIDATE_EMAIL)
-            || strlen($email) > 254
-            || $password === ''
-            || strlen($password) > 72
-        ) {
-            $errors[] = 'Email or password is incorrect.';
-        } else {
-            try {
-                $pdo = getDatabaseConnection();
-                $statement = $pdo->prepare(
-                    'SELECT id, full_name, email, password_hash, role, account_status
-                     FROM users
-                     WHERE email = :email
-                     LIMIT 1'
-                );
-                $statement->execute(['email' => $email]);
-                $account = $statement->fetch();
+        try {
+            $rateLimitSecret = loginRateLimitSecret();
+            $pdo = getDatabaseConnection();
+            $result = loginRateLimitAuthenticate(
+                $pdo,
+                $loginIdentifier,
+                $password,
+                (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
+                $rateLimitSecret
+            );
 
-                if (
-                    !$account
-                    || !password_verify($password, $account['password_hash'])
-                    || $account['account_status'] !== 'active'
-                ) {
-                    $errors[] = 'Email or password is incorrect.';
-                } else {
-                    session_regenerate_id(true);
-                    unset($_SESSION['csrf_token']);
-                    $_SESSION['user'] = [
-                        'id' => (int) $account['id'],
-                        'full_name' => $account['full_name'],
-                        'email' => $account['email'],
-                        'role' => $account['role'],
-                    ];
-                    if ($returnToCheckout && $account['role'] === 'customer') {
-                        redirectTo('checkout.php');
-                    }
-                    redirectTo(dashboardPathForRole((string) $account['role']));
+            if (!$validInput || $result['limited'] || $result['user'] === null) {
+                $errors[] = 'Email or password is incorrect.';
+            } else {
+                $account = $result['user'];
+                session_regenerate_id(true);
+                unset($_SESSION['csrf_token']);
+                $_SESSION['user'] = $account;
+                $_SESSION['last_activity'] = time();
+                if ($returnToCheckout && $account['role'] === 'customer') {
+                    redirectTo('checkout.php');
                 }
-            } catch (Throwable $exception) {
-                error_log('Login request failed.');
-                http_response_code(500);
-                $errors[] = 'Login is temporarily unavailable. Please try again later.';
+                redirectTo(dashboardPathForRole((string) $account['role']));
             }
+        } catch (Throwable $exception) {
+            error_log('Login request failed.');
+            http_response_code(500);
+            $errors[] = 'Login is temporarily unavailable. Please try again later.';
         }
     }
 } elseif ($_SERVER['REQUEST_METHOD'] !== 'GET') {

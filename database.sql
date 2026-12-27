@@ -1,5 +1,5 @@
 -- Agriculture Marketplace database structure.
--- Creates the database if needed and defines the seven related tables.
+-- Creates the database if needed and defines marketplace and login-security tables.
 -- No user accounts or sample product records are inserted by this file.
 -- Initial product categories are seeded below.
 
@@ -23,6 +23,29 @@ CREATE TABLE users (
     UNIQUE KEY uq_users_email (email),
     KEY idx_users_role_status (role, account_status),
     KEY idx_users_created_at (created_at)
+) ENGINE=InnoDB
+  DEFAULT CHARACTER SET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
+-- Short-lived hashed login buckets and failures; no email addresses or IPs are stored.
+CREATE TABLE login_rate_limit_locks (
+    scope ENUM('login_ip', 'ip') NOT NULL,
+    subject_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    last_used_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (scope, subject_hash),
+    KEY idx_login_rate_limit_locks_last_used (last_used_at)
+) ENGINE=InnoDB
+  DEFAULT CHARACTER SET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE login_rate_limit_attempts (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    scope ENUM('login_ip', 'ip') NOT NULL,
+    subject_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    attempted_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    KEY idx_login_rate_limit_attempts_bucket (scope, subject_hash, attempted_at),
+    KEY idx_login_rate_limit_attempts_expiry (attempted_at)
 ) ENGINE=InnoDB
   DEFAULT CHARACTER SET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;

@@ -20,6 +20,39 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
+authEnforceIdleTimeout(time());
+
+function authEnforceIdleTimeout(int $now): void
+{
+    if (!isset($_SESSION['user']) || !is_array($_SESSION['user'])) {
+        return;
+    }
+
+    $lastActivity = $_SESSION['last_activity'] ?? null;
+    if (!is_int($lastActivity) || $lastActivity > $now) {
+        $_SESSION['last_activity'] = $now;
+        return;
+    }
+
+    if (($now - $lastActivity) < 1800) {
+        $_SESSION['last_activity'] = $now;
+        return;
+    }
+
+    authInvalidateSession('Your session expired due to inactivity. Please sign in again.');
+}
+
+function authInvalidateSession(?string $message = null): void
+{
+    $_SESSION = [];
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_regenerate_id(true);
+    }
+    if ($message !== null) {
+        $_SESSION['auth_flash'] = $message;
+    }
+}
+
 function authEscape(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -49,6 +82,69 @@ function currentUser(): ?array
         : null;
 }
 
+function authFetchActiveUser(PDO $pdo, int $userId): ?array
+{
+    if ($userId < 1) {
+        return null;
+    }
+
+    $statement = $pdo->prepare(
+        'SELECT id, full_name, email, role, account_status
+         FROM users
+         WHERE id = :id
+         LIMIT 1'
+    );
+    $statement->execute(['id' => $userId]);
+    $user = $statement->fetch();
+    if (
+        !$user
+        || $user['account_status'] !== 'active'
+        || !in_array($user['role'], ['customer', 'farmer', 'admin'], true)
+    ) {
+        return null;
+    }
+
+    return [
+        'id' => (int) $user['id'],
+        'full_name' => (string) $user['full_name'],
+        'email' => (string) $user['email'],
+        'role' => (string) $user['role'],
+    ];
+}
+
+function refreshAuthenticatedUser(): ?array
+{
+    $sessionUser = currentUser();
+    if ($sessionUser === null) {
+        return null;
+    }
+
+    $userId = filter_var($sessionUser['id'] ?? null, FILTER_VALIDATE_INT, [
+        'options' => ['min_range' => 1],
+    ]);
+    if ($userId === false) {
+        authInvalidateSession('Please sign in again.');
+        return null;
+    }
+
+    try {
+        $user = authFetchActiveUser(getDatabaseConnection(), (int) $userId);
+    } catch (RuntimeException $exception) {
+        error_log('Account authorization recheck failed.');
+        http_response_code(503);
+        exit('Account authorization is temporarily unavailable. Please try again later.');
+    }
+
+    if ($user === null) {
+        authInvalidateSession('Your account could not be verified. Please sign in again.');
+        return null;
+    }
+
+    $_SESSION['user'] = $user;
+    $_SESSION['last_activity'] = time();
+    return $user;
+}
+
 function dashboardPathForRole(string $role): string
 {
     $paths = [
@@ -70,12 +166,12 @@ function redirectTo(string $path): void
     exit;
 }
 
-function requireRole(string $requiredRole): array
+function requireRole(string $requiredRole, string $loginPath = 'login.php'): array
 {
-    $user = currentUser();
+    $user = refreshAuthenticatedUser();
 
     if ($user === null) {
-        redirectTo('login.php');
+        redirectTo($loginPath);
     }
 
     if (($user['role'] ?? '') !== $requiredRole) {
