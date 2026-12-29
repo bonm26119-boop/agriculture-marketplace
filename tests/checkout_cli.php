@@ -437,9 +437,76 @@ try {
         && $flowOrder['delivery_address'] === 'CLI fixture address',
         'rendered checkout stores its signed fractional order and selected-address snapshot'
     );
-    $flowStockQuery = $pdo->prepare('SELECT quantity_available FROM products WHERE id = :id');
+    $flowStockQuery = $pdo->prepare('SELECT quantity_available, status, sold_out_auto FROM products WHERE id = :id');
     $flowStockQuery->execute(['id' => $decimalFlowProduct]);
-    $assert($flowStockQuery->fetchColumn() === '0.000', 'rendered checkout deducts fractional stock correctly');
+    $flowProductAfter = $flowStockQuery->fetch();
+    $assert(
+        $flowProductAfter['quantity_available'] === '0.000'
+        && $flowProductAfter['status'] === 'unavailable'
+        && (int) $flowProductAfter['sold_out_auto'] === 1,
+        'buying all stock deducts fractional stock, marks product unavailable, and sets sold_out_auto'
+    );
+
+    $partialStockProduct = $createProduct($farmerOne, $categoryId, $emailPrefix . 'partial-stock', '1.000', '4.00');
+    $fixtureProductIds[] = $partialStockProduct;
+    $lessThanHalfOrder = checkoutCreateOrder(
+        $pdo,
+        $buyerOne,
+        $addressOne,
+        null,
+        [$partialStockProduct => '0.25'],
+        [$partialStockProduct => '4.00'],
+        bin2hex(random_bytes(32))
+    );
+    $fixtureOrderIds[] = $lessThanHalfOrder;
+    $flowStockQuery->execute(['id' => $partialStockProduct]);
+    $afterLessThanHalf = $flowStockQuery->fetch();
+    $assert(
+        $afterLessThanHalf['quantity_available'] === '0.750'
+        && $afterLessThanHalf['status'] === 'available'
+        && (int) $afterLessThanHalf['sold_out_auto'] === 0,
+        'buying less than half of stock leaves product available with sold_out_auto cleared'
+    );
+
+    $halfStockProduct = $createProduct($farmerOne, $categoryId, $emailPrefix . 'half-stock', '1.000', '4.00');
+    $fixtureProductIds[] = $halfStockProduct;
+    $halfOrder = checkoutCreateOrder(
+        $pdo,
+        $buyerOne,
+        $addressOne,
+        null,
+        [$halfStockProduct => '0.5'],
+        [$halfStockProduct => '4.00'],
+        bin2hex(random_bytes(32))
+    );
+    $fixtureOrderIds[] = $halfOrder;
+    $flowStockQuery->execute(['id' => $halfStockProduct]);
+    $afterHalf = $flowStockQuery->fetch();
+    $assert(
+        $afterHalf['quantity_available'] === '0.500'
+        && $afterHalf['status'] === 'available'
+        && (int) $afterHalf['sold_out_auto'] === 0,
+        'buying half of stock leaves product available with sold_out_auto cleared'
+    );
+
+    $remainingHalfOrder = checkoutCreateOrder(
+        $pdo,
+        $buyerOne,
+        $addressOne,
+        null,
+        [$halfStockProduct => '0.5'],
+        [$halfStockProduct => '4.00'],
+        bin2hex(random_bytes(32))
+    );
+    $fixtureOrderIds[] = $remainingHalfOrder;
+    $flowStockQuery->execute(['id' => $halfStockProduct]);
+    $afterRemainingHalf = $flowStockQuery->fetch();
+    $assert(
+        $afterRemainingHalf['quantity_available'] === '0.000'
+        && $afterRemainingHalf['status'] === 'unavailable'
+        && (int) $afterRemainingHalf['sold_out_auto'] === 1,
+        'buying the remaining half marks product unavailable with sold_out_auto set'
+    );
 
     $newAddressProduct = $createProduct($farmerOne, $categoryId, $emailPrefix . 'new-address', '1.000', '1.25');
     $fixtureProductIds[] = $newAddressProduct;

@@ -287,8 +287,8 @@ function checkoutCreateOrder(
         $stockUpdate = $pdo->prepare(
             'UPDATE products
              SET quantity_available = quantity_available - CAST(:quantity AS DECIMAL(12,3)),
-                 status = IF(quantity_available - CAST(:quantity_for_status AS DECIMAL(12,3)) = 0,
-                             \'unavailable\', status)
+                 sold_out_auto = IF(quantity_available = 0, 1, 0),
+                 status = IF(quantity_available = 0, \'unavailable\', status)
              WHERE id = :id
                AND status = \'available\'
                AND quantity_available >= CAST(:quantity_for_check AS DECIMAL(12,3))'
@@ -305,7 +305,6 @@ function checkoutCreateOrder(
             ]);
             $stockUpdate->execute([
                 'quantity' => $quantity,
-                'quantity_for_status' => $quantity,
                 'id' => $productId,
                 'quantity_for_check' => $quantity,
             ]);

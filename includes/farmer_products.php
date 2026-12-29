@@ -25,7 +25,7 @@ function farmerDeleteOrUnlistProduct(PDO $pdo, int $farmerId, int $productId): ?
         if ($orderedStatement->fetchColumn()) {
             $update = $pdo->prepare(
                 'UPDATE products
-                 SET status = \'unavailable\', quantity_available = 0
+                 SET status = \'unavailable\', quantity_available = 0, sold_out_auto = 0
                  WHERE id = :id AND farmer_id = :farmer_id'
             );
             $update->execute([

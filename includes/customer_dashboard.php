@@ -5,6 +5,14 @@ final class CustomerAddressNotFound extends RuntimeException
 {
 }
 
+final class CustomerOrderNotFound extends RuntimeException
+{
+}
+
+final class CustomerOrderNotCancellable extends RuntimeException
+{
+}
+
 function customerNormalizeAddress(array $input): array
 {
     $fields = [
@@ -169,4 +177,172 @@ function customerLoadOrders(PDO $pdo, int $customerId): array
     unset($order);
 
     return $orders;
+}
+
+function customerCancelOrder(PDO $pdo, int $customerId, int $orderId): void
+{
+    if ($customerId < 1 || $orderId < 1) {
+        throw new InvalidArgumentException('A valid customer and order are required.');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        // Lock the order row first so concurrent cancellations serialize before touching products.
+        $orderStatement = $pdo->prepare(
+            'SELECT id, order_status
+             FROM orders
+             WHERE id = :id AND customer_id = :customer_id
+             FOR UPDATE'
+        );
+        $orderStatement->execute([
+            'id' => $orderId,
+            'customer_id' => $customerId,
+        ]);
+        $order = $orderStatement->fetch();
+        if (!$order) {
+            throw new CustomerOrderNotFound('Order not found.');
+        }
+
+        if ($order['order_status'] !== 'pending') {
+            throw new CustomerOrderNotCancellable('Only pending orders can be cancelled.');
+        }
+
+        $itemsStatement = $pdo->prepare(
+            'SELECT product_id, SUM(quantity) AS quantity
+             FROM order_items
+             WHERE order_id = :order_id
+             GROUP BY product_id
+             ORDER BY product_id ASC'
+        );
+        $itemsStatement->execute(['order_id' => $orderId]);
+        $itemsByProduct = [];
+        foreach ($itemsStatement->fetchAll() as $item) {
+            $itemsByProduct[(int) $item['product_id']] = (string) $item['quantity'];
+        }
+        ksort($itemsByProduct, SORT_NUMERIC);
+
+        if ($itemsByProduct !== []) {
+            $productIds = array_keys($itemsByProduct);
+            $productPlaceholders = implode(',', array_fill(0, count($productIds), '?'));
+            // Lock only product rows in strictly ascending ID order (no join to users under FOR UPDATE).
+            $productStatement = $pdo->prepare(
+                'SELECT id, farmer_id, quantity_available, status, sold_out_auto
+                 FROM products
+                 WHERE id IN (' . $productPlaceholders . ')
+                 ORDER BY id ASC
+                 FOR UPDATE'
+            );
+            $productStatement->execute($productIds);
+            $products = [];
+            $farmerIds = [];
+            foreach ($productStatement->fetchAll() as $product) {
+                $productId = (int) $product['id'];
+                $products[$productId] = $product;
+                $farmerIds[(int) $product['farmer_id']] = (int) $product['farmer_id'];
+            }
+            if (count($products) !== count($itemsByProduct)) {
+                throw new RuntimeException('Order items reference a missing product.');
+            }
+
+            $activeFarmers = [];
+            if ($farmerIds !== []) {
+                $farmerIdList = array_values($farmerIds);
+                sort($farmerIdList, SORT_NUMERIC);
+                $farmerPlaceholders = implode(',', array_fill(0, count($farmerIdList), '?'));
+                $farmerStatement = $pdo->prepare(
+                    'SELECT id, role, account_status
+                     FROM users
+                     WHERE id IN (' . $farmerPlaceholders . ')'
+                );
+                $farmerStatement->execute($farmerIdList);
+                foreach ($farmerStatement->fetchAll() as $farmer) {
+                    if ($farmer['role'] === 'farmer' && $farmer['account_status'] === 'active') {
+                        $activeFarmers[(int) $farmer['id']] = true;
+                    }
+                }
+            }
+
+            $restoreKeepStatus = $pdo->prepare(
+                'UPDATE products
+                 SET quantity_available = quantity_available + CAST(:quantity AS DECIMAL(12,3))
+                 WHERE id = :id'
+            );
+            $restoreClearAuto = $pdo->prepare(
+                'UPDATE products
+                 SET quantity_available = quantity_available + CAST(:quantity AS DECIMAL(12,3)),
+                     sold_out_auto = 0
+                 WHERE id = :id'
+            );
+            $restoreReactivate = $pdo->prepare(
+                'UPDATE products
+                 SET quantity_available = quantity_available + CAST(:quantity AS DECIMAL(12,3)),
+                     status = \'available\',
+                     sold_out_auto = 0
+                 WHERE id = :id
+                   AND status = \'unavailable\'
+                   AND sold_out_auto = 1'
+            );
+
+            foreach ($itemsByProduct as $productId => $quantity) {
+                $product = $products[$productId];
+                $wasSoldOutAuto = (int) $product['sold_out_auto'] === 1;
+                $farmerIsActive = isset($activeFarmers[(int) $product['farmer_id']]);
+                $restoredIsPositive = preg_match('/[1-9]/', (string) $product['quantity_available']) === 1
+                    || preg_match('/[1-9]/', $quantity) === 1;
+
+                if (
+                    $product['status'] === 'unavailable'
+                    && $wasSoldOutAuto
+                    && $farmerIsActive
+                    && $restoredIsPositive
+                ) {
+                    $restoreReactivate->execute([
+                        'quantity' => $quantity,
+                        'id' => $productId,
+                    ]);
+                    if ($restoreReactivate->rowCount() !== 1) {
+                        throw new RuntimeException('Product stock could not be restored.');
+                    }
+                } elseif ($wasSoldOutAuto && !$farmerIsActive) {
+                    $restoreClearAuto->execute([
+                        'quantity' => $quantity,
+                        'id' => $productId,
+                    ]);
+                    if ($restoreClearAuto->rowCount() !== 1) {
+                        throw new RuntimeException('Product stock could not be restored.');
+                    }
+                } else {
+                    $restoreKeepStatus->execute([
+                        'quantity' => $quantity,
+                        'id' => $productId,
+                    ]);
+                    if ($restoreKeepStatus->rowCount() !== 1) {
+                        throw new RuntimeException('Product stock could not be restored.');
+                    }
+                }
+            }
+        }
+
+        $cancelStatement = $pdo->prepare(
+            'UPDATE orders
+             SET order_status = \'cancelled\'
+             WHERE id = :id
+               AND customer_id = :customer_id
+               AND order_status = \'pending\''
+        );
+        $cancelStatement->execute([
+            'id' => $orderId,
+            'customer_id' => $customerId,
+        ]);
+        if ($cancelStatement->rowCount() !== 1) {
+            throw new CustomerOrderNotCancellable('Only pending orders can be cancelled.');
+        }
+
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $exception;
+    }
 }

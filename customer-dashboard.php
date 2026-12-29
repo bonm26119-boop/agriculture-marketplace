@@ -75,16 +75,38 @@ if ($requestMethod === 'POST') {
                 redirectTo('customer-dashboard.php#addresses');
             }
 
-            throw new InvalidArgumentException('Choose a valid address action.');
+            if ($action === 'cancel_order') {
+                $orderId = filter_var($_POST['order_id'] ?? null, FILTER_VALIDATE_INT, [
+                    'options' => ['min_range' => 1],
+                ]);
+                if ($orderId === false) {
+                    throw new CustomerOrderNotFound('Order not found.');
+                }
+                customerCancelOrder($pdo, $customerId, (int) $orderId);
+                setAuthFlash('Order #' . (int) $orderId . ' cancelled.');
+                redirectTo('customer-dashboard.php#orders');
+            }
+
+            throw new InvalidArgumentException('Choose a valid dashboard action.');
         } catch (CustomerAddressNotFound $exception) {
             http_response_code(404);
             $errors[] = 'That saved address could not be found.';
+        } catch (CustomerOrderNotFound $exception) {
+            http_response_code(404);
+            $errors[] = 'That order could not be found.';
+        } catch (CustomerOrderNotCancellable $exception) {
+            http_response_code(409);
+            $errors[] = 'Only pending orders can be cancelled.';
         } catch (InvalidArgumentException $exception) {
             $errors[] = $exception->getMessage();
         } catch (Throwable $exception) {
-            error_log('Customer address change failed.');
+            error_log($action === 'cancel_order'
+                ? 'Customer order cancellation failed.'
+                : 'Customer address change failed.');
             http_response_code(500);
-            $errors[] = 'The address could not be saved. Please try again later.';
+            $errors[] = $action === 'cancel_order'
+                ? 'The order could not be cancelled. Please try again later.'
+                : 'The address could not be saved. Please try again later.';
         }
     }
 }
@@ -132,7 +154,7 @@ $successMessage = takeAuthFlash();
                 </div>
             <?php endif; ?>
 
-            <section aria-labelledby="ordersTitle">
+            <section id="orders" aria-labelledby="ordersTitle">
                 <h2 id="ordersTitle">Your orders</h2>
                 <?php if ($orders === []): ?>
                     <p>You have not placed any orders yet.</p>
@@ -165,6 +187,18 @@ $successMessage = takeAuthFlash();
                                     </li>
                                 <?php endforeach; ?>
                             </ul>
+                            <?php if ($order['order_status'] === 'pending'): ?>
+                                <form
+                                    method="post"
+                                    action="customer-dashboard.php#orders"
+                                    onsubmit="return confirm('Cancel this order? Stock will be returned.');"
+                                >
+                                    <input type="hidden" name="csrf_token" value="<?= authEscape(csrfToken()) ?>">
+                                    <input type="hidden" name="action" value="cancel_order">
+                                    <input type="hidden" name="order_id" value="<?= (int) $order['id'] ?>">
+                                    <button class="auth-submit" type="submit">Cancel order</button>
+                                </form>
+                            <?php endif; ?>
                         </article>
                     <?php endforeach; ?>
                 <?php endif; ?>

@@ -324,7 +324,8 @@ if ($requestMethod === 'POST') {
                              price = :price,
                              quantity_available = :quantity_available,
                              unit = :unit,
-                             image = :image
+                             image = :image,
+                             sold_out_auto = 0
                          WHERE id = :id AND farmer_id = :farmer_id'
                     );
                     $saveStatement->execute([
