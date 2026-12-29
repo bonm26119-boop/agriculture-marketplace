@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="460" viewBox="0 0 700 460">
+  <rect width="700" height="460" fill="#dfeadf"/>
+  <circle cx="350" cy="205" r="72" fill="#b9ceb3"/>
+  <path d="M350 155c-55 30-55 100 0 100s55-70 0-100z" fill="#27804c"/>
+  <text x="350" y="330" text-anchor="middle" fill="#12351f" font-family="Segoe UI,Arial" font-size="24" font-weight="700">Product image unavailable</text>
+</svg>

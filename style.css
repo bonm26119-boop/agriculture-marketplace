@@ -618,6 +618,11 @@ header {
     --category-color: #704b34;
 }
 
+.product-card[data-category="spices"] {
+    --category-bg: #fde3df;
+    --category-color: #9a4f3f;
+}
+
 .product-card[data-category]::before {
     color: var(--category-color, var(--green-800));
 }
@@ -1036,6 +1041,21 @@ footer {
     border-bottom: 0;
 }
 
+.cart-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.checkout-link {
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: var(--green-700);
+    color: #fff;
+    font-weight: 700;
+    text-decoration: none;
+}
+
 #clearCart {
     border: 0;
     border-radius: 7px;
@@ -1256,20 +1276,6 @@ body.dark-mode {
         gap: 14px;
     }
 
-    .nav-links {
-        gap: 14px;
-    }
-
-    .product-container {
-        grid-template-columns: repeat(3, 1fr);
-    }
-}
-
-@media (max-width: 820px) {
-    .navbar {
-        flex-wrap: wrap;
-    }
-
     .menu-toggle {
         display: block;
         margin-left: auto;
@@ -1282,6 +1288,7 @@ body.dark-mode {
         order: 3;
         flex-direction: column;
         align-items: flex-start;
+        gap: 14px;
         padding: 12px 0;
     }
 
@@ -1291,6 +1298,20 @@ body.dark-mode {
 
     .nav-actions {
         order: 2;
+    }
+
+    .product-container {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+@media (max-width: 820px) {
+    .navbar {
+        flex-wrap: wrap;
+    }
+
+    .nav-links {
+        gap: 14px;
     }
 
     .hero {
